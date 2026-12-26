@@ -1,0 +1,277 @@
+<template>
+  <div class="viewport">
+  <div class="face">
+    <image class="background" src="/watch3001/assets/infograph_base_432x514.png"></image>
+    <canvas id="batteryArc" class="battery-arc"></canvas>
+    <canvas id="weatherArc" class="weather-arc"></canvas>
+
+    <text class="battery-value">{{ batteryText }}</text>
+    <text class="weather-value">{{ weatherTemp }}°</text>
+    <text class="weather-low">{{ weatherMin }}</text>
+    <text class="weather-high">{{ weatherMax }}</text>
+    <text class="step-value">{{ stepText }}</text>
+    <text class="heart-value">{{ heartRateText }}</text>
+    <text class="digital-time">{{ timeText }}</text>
+
+    <div class="hands">
+      <div class="hand-wrap" style="transform: rotate({{ hourAngle }}deg);">
+        <div class="hour-hand"></div>
+      </div>
+      <div class="hand-wrap" style="transform: rotate({{ minuteAngle }}deg);">
+        <div class="minute-hand"></div>
+      </div>
+      <div class="hand-wrap" show="{{ !isAod }}" style="transform: rotate({{ secondAngle }}deg);">
+        <div class="second-hand"></div>
+      </div>
+      <div class="pivot"></div>
+    </div>
+
+    <div class="tap tap-calendar" onclick="openCalendar"></div>
+    <div class="tap tap-weather" onclick="openWeather"></div>
+    <div class="tap tap-battery" onclick="openBattery"></div>
+    <div class="tap tap-steps" onclick="openSteps"></div>
+    <div class="tap tap-heart" onclick="openHeart"></div>
+    <div class="tap tap-wechat" onclick="openWeChat"></div>
+    </div>
+  </div>
+</template>
+
+<script>
+import battery from '@blueos.hardware.battery'
+import fetch from '@blueos.network.fetch'
+import sensor from '@blueos.hardware.sensor.sensor'
+import health from '@blueos.health.health'
+import router from '@blueos.app.router'
+
+function pad2(value) { return value < 10 ? '0' + value : '' + value }
+export default {
+  data() {
+    return {
+      timeText: '--:--',
+      hourAngle: 0,
+      minuteAngle: 0,
+      secondAngle: 0,
+      batteryText: '--%',
+      batteryFraction: 0,
+      stepText: '--',
+      heartRateText: '--',
+      isAod: false,
+      clockTimer: null,
+      batteryTimer: null,
+      weatherTimer: null,
+      weatherTemp: '--',
+      weatherMin: '--',
+      weatherMax: '--',
+      weatherTemperature: null,
+      weatherMinimum: null,
+      weatherMaximum: null
+    }
+  },
+  onInit() { this.refreshClock() },
+  onReady() { this.drawBatteryArc() },
+  onShow() {
+    this.refreshClock()
+    this.startClock()
+    this.refreshBattery()
+    this.refreshWeather()
+    this.startWeatherTimer()
+    this.subscribeSensors()
+    this.startDataTimers()
+  },
+  onHide() {
+    this.stopTimers()
+    this.unsubscribeSensors()
+  },
+  onDestroy() {
+    this.stopTimers()
+    this.unsubscribeSensors()
+  },
+  refreshClock() {
+    var now = new Date()
+    var h = now.getHours()
+    var m = now.getMinutes()
+    var s = now.getSeconds()
+    this.timeText = pad2(h) + ':' + pad2(m)
+    this.hourAngle = (h % 12 + m / 60) * 30
+    this.minuteAngle = (m + s / 60) * 6
+    this.secondAngle = s * 6
+  },
+  startClock() {
+    if (this.clockTimer !== null) return
+    var self = this
+    this.clockTimer = setInterval(function () { self.refreshClock() }, this.isAod ? 60000 : 1000)
+  },
+  startDataTimers() {
+    if (this.batteryTimer === null) {
+      var self = this
+      this.batteryTimer = setInterval(function () { self.refreshBattery() }, 60000)
+    }
+  },
+  stopTimers() {
+    if (this.clockTimer !== null) { clearInterval(this.clockTimer); this.clockTimer = null }
+    if (this.batteryTimer !== null) { clearInterval(this.batteryTimer); this.batteryTimer = null }
+    if (this.weatherTimer !== null) { clearInterval(this.weatherTimer); this.weatherTimer = null }
+  },
+  setAodMode(enabled) {
+    this.isAod = !!enabled
+    if (this.clockTimer !== null) { clearInterval(this.clockTimer); this.clockTimer = null }
+    this.startClock()
+  },
+  refreshBattery() {
+    var self = this
+    try {
+      battery.getStatus({
+        success: function (status) {
+          var fraction = Number(status.level)
+          if (!isFinite(fraction)) return
+          fraction = Math.max(0, Math.min(1, fraction))
+          self.batteryFraction = fraction
+          self.batteryText = Math.round(fraction * 100) + '%'
+          self.drawBatteryArc()
+        },
+        fail: function () { self.batteryText = '--%' }
+      })
+    } catch (e) { this.batteryText = '--%' }
+  },
+  drawBatteryArc() {
+    try {
+      var canvas = this.$element('batteryArc')
+      if (!canvas) return
+      var ctx = canvas.getContext('2d')
+      if (!ctx) return
+      ctx.clearRect(0, 0, 432, 514)
+      if (this.batteryFraction <= 0) return
+      var start = 146 * Math.PI / 180
+      var end = (146 - 43 * this.batteryFraction) * Math.PI / 180
+      ctx.beginPath()
+      ctx.arc(216, 257, 228, start, end, true)
+      ctx.strokeStyle = '#f5f6fa'
+      ctx.lineWidth = 10
+      ctx.lineCap = 'round'
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.arc(216 + 228 * Math.cos(end), 257 + 228 * Math.sin(end), 7, 0, Math.PI * 2, false)
+      ctx.fillStyle = '#ffffff'
+      ctx.fill()
+    } catch (e) {}
+  },
+  startWeatherTimer() {
+    if (this.weatherTimer !== null) return
+    var self = this
+    this.weatherTimer = setInterval(function () { self.refreshWeather() }, 1800000)
+  },
+  refreshWeather() {
+    var self = this
+    try {
+      fetch.fetch({
+        url: 'https://api.open-meteo.com/v1/forecast?latitude=22.3193&longitude=114.1694&current=temperature_2m&daily=temperature_2m_min,temperature_2m_max&forecast_days=1&timezone=Asia%2FHong_Kong',
+        method: 'GET',
+        responseType: 'json',
+        timeout: 8000,
+        success: function (response) {
+          try {
+            var data = response && response.data
+            var current = Number(data.current.temperature_2m)
+            var minimum = Number(data.daily.temperature_2m_min[0])
+            var maximum = Number(data.daily.temperature_2m_max[0])
+            if (!isFinite(current) || !isFinite(minimum) || !isFinite(maximum)) return
+            self.weatherTemperature = current
+            self.weatherMinimum = minimum
+            self.weatherMaximum = maximum
+            self.weatherTemp = Math.round(current)
+            self.weatherMin = '' + Math.round(minimum)
+            self.weatherMax = '' + Math.round(maximum)
+            self.drawWeatherArc()
+          } catch (e) {}
+        },
+        fail: function () {}
+      })
+    } catch (e) {}
+  },
+  drawWeatherArc() {
+    try {
+      var canvas = this.$element('weatherArc')
+      if (!canvas) return
+      var ctx = canvas.getContext('2d')
+      if (!ctx) return
+      ctx.clearRect(0, 0, 432, 514)
+      if (this.weatherTemperature === null || this.weatherMinimum === null || this.weatherMaximum === null) return
+      var span = this.weatherMaximum - this.weatherMinimum
+      var fraction = span > 0 ? (this.weatherTemperature - this.weatherMinimum) / span : 0.5
+      fraction = Math.max(0.08, Math.min(1, fraction))
+      var start = -71 * Math.PI / 180
+      var end = (-71 + 33 * fraction) * Math.PI / 180
+      ctx.beginPath()
+      ctx.arc(216, 257, 226, start, end, false)
+      ctx.strokeStyle = '#f2f3f5'
+      ctx.lineWidth = 7
+      ctx.lineCap = 'round'
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.arc(216 + 226 * Math.cos(end), 257 + 226 * Math.sin(end), 5, 0, Math.PI * 2, false)
+      ctx.fillStyle = '#ffffff'
+      ctx.fill()
+    } catch (e) {}
+  },
+  subscribeSensors() {
+    var self = this
+    try {
+      sensor.subscribeStepCounter({
+        callback: function (result) { self.stepText = '' + result.steps },
+        fail: function () { self.stepText = '--' }
+      })
+    } catch (e) { this.stepText = '--' }
+    try {
+      health.subscribeSample({
+        dataType: health.DATA_TYPES.HEART_RATE,
+        callback: function (sample) { self.heartRateText = sample && sample.value != null ? '' + sample.value : '--' },
+        fail: function () { self.heartRateText = '--' }
+      })
+    } catch (e) { this.heartRateText = '--' }
+  },
+  unsubscribeSensors() {
+    try { sensor.unsubscribeStepCounter() } catch (e) {}
+    try { health.unsubscribeSample({ dataType: health.DATA_TYPES.HEART_RATE }) } catch (e) {}
+  },
+  openTarget(uri) {
+    try {
+      var pending = router.push({ uri: uri })
+      if (pending && typeof pending.catch === 'function') pending.catch(function () {})
+    } catch (e) {}
+  },
+  openCalendar() { this.openTarget('hap://app/com.vivo.calendar/') },
+  openWeather() { this.openTarget('hap://app/com.vivo.weather/') },
+  openBattery() { this.openTarget('hap://settings/battery') },
+  openSteps() { this.openTarget('hap://app/com.vivo.health/steps') },
+  openHeart() { this.openTarget('hap://app/com.vivo.health/heart-rate') },
+  openWeChat() { this.openTarget('hap://app/com.tencent.mm/') }
+}
+</script>
+
+<style>
+.viewport { width: 466px; height: 554px; position: relative; overflow: hidden; background-color: #000000; }
+.face { width: 432px; height: 514px; position: absolute; left: 0px; top: 0px; transform: scale(1.0787037); transform-origin: top left; background-color: #000000; }
+.background { position: absolute; left: 0px; top: 0px; width: 432px; height: 514px; }
+.battery-arc { position: absolute; left: 0px; top: 0px; width: 432px; height: 514px; background-color: transparent; }
+.weather-arc { position: absolute; left: 0px; top: 0px; width: 432px; height: 514px; background-color: transparent; }
+.battery-value { position: absolute; left: 25px; top: 445px; width: 100px; height: 32px; color: #ffffff; font-size: 26px; font-weight: bold; text-align: center; transform: rotate(35deg); }
+.weather-value { position: absolute; left: 324px; top: 39px; width: 82px; height: 34px; color: #ffffff; font-size: 27px; font-weight: bold; text-align: center; }
+.weather-low { position: absolute; left: 264px; top: 38px; width: 34px; height: 26px; color: #a7a7ac; font-size: 17px; font-weight: bold; text-align: center; transform: rotate(12deg); }
+.weather-high { position: absolute; left: 373px; top: 126px; width: 34px; height: 26px; color: #a7a7ac; font-size: 16px; font-weight: bold; text-align: center; transform: rotate(48deg); }
+.step-value { position: absolute; left: 90px; top: 264px; width: 54px; height: 25px; color: #f1eefb; font-size: 16px; font-weight: bold; text-align: center; }
+.heart-value { position: absolute; left: 290px; top: 252px; width: 50px; height: 34px; color: #ffffff; font-size: 25px; font-weight: bold; text-align: center; }
+.digital-time { position: absolute; left: 149px; top: 338px; width: 134px; height: 42px; color: #ffffff; font-size: 31px; font-weight: normal; text-align: center; }
+.hands { position: absolute; left: 66px; top: 107px; width: 300px; height: 300px; }
+.hand-wrap { position: absolute; left: 0px; top: 0px; width: 300px; height: 300px; }
+.hour-hand { position: absolute; left: 145px; top: 50px; width: 10px; height: 100px; background-color: #ffffff; border: 1px solid #c8cbd1; border-radius: 5px; box-sizing: border-box; }
+.minute-hand { position: absolute; left: 146px; top: -4px; width: 8px; height: 154px; background-color: #ffffff; border: 1px solid #d5d7dc; border-radius: 4px; box-sizing: border-box; }
+.second-hand { position: absolute; left: 149px; top: -26px; width: 2px; height: 176px; background-color: #d7dbe2; border-radius: 1px; }
+.pivot { position: absolute; left: 142px; top: 142px; width: 16px; height: 16px; background-color: #171719; border: 3px solid #f5f5f7; border-radius: 8px; box-sizing: border-box; }
+.tap { position: absolute; background-color: rgba(0,0,0,0); }
+.tap-calendar { left: 42px; top: 38px; width: 123px; height: 137px; }
+.tap-weather { left: 282px; top: 33px; width: 138px; height: 128px; }
+.tap-battery { left: 20px; top: 398px; width: 145px; height: 110px; }
+.tap-steps { left: 83px; top: 221px; width: 91px; height: 93px; }
+.tap-heart { left: 282px; top: 216px; width: 103px; height: 100px; }
+.tap-wechat { left: 329px; top: 431px; width: 86px; height: 77px; }
+</style>

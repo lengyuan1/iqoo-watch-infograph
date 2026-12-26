@@ -1,0 +1,61 @@
+{
+  "package": "com.iqoo.infograph",
+  "versionName": "1.0.0",
+  "versionCode": 1,
+  "appCategory": [
+    "other"
+  ],
+  "config": {
+    "designWidth": 466
+  },
+  "deviceTypeList": [
+    "watch",
+    "watch-square"
+  ],
+  "router": {
+    "entry": "watch3001",
+    "watchfaces": {
+      "watch3001": {
+        "id": 3001,
+        "name": "iQOO Infograph",
+        "component": "index",
+        "edit": "edit",
+        "features": [
+          {
+            "name": "blueos.app.appmanager.router"
+          },
+          {
+            "name": "blueos.hardware.battery"
+          },
+          {
+            "name": "blueos.hardware.sensor.sensor"
+          },
+          {
+            "name": "blueos.health.health"
+          },
+          {
+            "name": "blueos.network.fetch"
+          },
+          {
+            "name": "blueos.app.router"
+          }
+        ],
+        "params": {
+          "previewImage": [
+            "watch3001/assets/infograph_base_432x514.png"
+          ],
+          "hpw": 0
+        }
+      }
+    }
+  },
+  "name": "iQOO Infograph",
+  "permissions": [
+    {
+      "name": "watch.permission.STEP_COUNTER"
+    },
+    {
+      "name": "watch.permission.READ_HEALTH_DATA"
+    }
+  ]
+}
